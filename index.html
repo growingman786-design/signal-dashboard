@@ -33,7 +33,7 @@
     <div class="card rounded-2xl p-4 flex items-center justify-between">
       <div>
         <h1 class="text-lg font-bold tracking-wide text-white">SIGNAL HUB</h1>
-        <p class="text-xs text-emerald-400">● Live Market Feed</p>
+        <p id="feed-status" class="text-xs text-emerald-400">● Live Market Feed</p>
       </div>
       <div id="signal-badge" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-800 text-slate-300">
         ANALYZING...
@@ -152,13 +152,41 @@
       return { macd: lastMACD, signal: lastSignal, hist: lastMACD - lastSignal };
     }
 
+    async function fetchKlinesWithFallback(symbol, interval) {
+      const endpoints = [
+        `https://data-api.binance.vision/api/v3/klines?symbol=${symbol}&interval=${interval}&limit=100`,
+        `https://api.binance.com/api/v3/klines?symbol=${symbol}&interval=${interval}&limit=100`,
+        `https://api.binance.us/api/v3/klines?symbol=${symbol}&interval=${interval}&limit=100`,
+      ];
+
+      let lastErr = null;
+      for (const url of endpoints) {
+        try {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 7000);
+          const res = await fetch(url, { signal: controller.signal });
+          clearTimeout(timer);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          if (!Array.isArray(data) || data.length === 0) throw new Error('Empty klines');
+          return { data, source: new URL(url).hostname };
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      throw lastErr || new Error('All endpoints failed');
+    }
+
     async function loadMarketData() {
       const badge = document.getElementById('signal-badge');
+      const statusEl = document.getElementById('feed-status');
       badge.textContent = 'LOADING...';
+      badge.className = 'px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-800 text-slate-300';
+
       try {
-        const url = `https://api.binance.com/api/v3/klines?symbol=${currentSymbol}&interval=${currentTf}&limit=100`;
-        const res = await fetch(url);
-        const raw = await res.json();
+        const { data: raw, source } = await fetchKlinesWithFallback(currentSymbol, currentTf);
+        statusEl.textContent = `● Live (${source})`;
+        statusEl.className = 'text-xs text-emerald-400';
 
         const candles = raw.map(d => ({
           time: Math.floor(d[0] / 1000),
@@ -169,6 +197,7 @@
         }));
 
         candleSeries.setData(candles);
+        chart.applyOptions({ width: chartEl.clientWidth || 340 });
         chart.timeScale().fitContent();
 
         const closes = candles.map(c => c.close);
@@ -214,7 +243,10 @@
           badge.className = 'px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-700 text-slate-200';
         }
       } catch (err) {
-        badge.textContent = 'API ERROR';
+        badge.textContent = 'FEED BLOCKED';
+        badge.className = 'px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-900/60 text-rose-300';
+        statusEl.textContent = `● ${err.message || 'Network error'}`;
+        statusEl.className = 'text-xs text-rose-400';
         console.error(err);
       }
     }
