@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Signal Hub</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lightweight-charts/dist/lightweight-charts.standalone.production.js"></script>
+  <style>
+    body {
+      background-color: #0b0e14;
+      color: #e2e8f0;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    .card {
+      background-color: #131823;
+      border: 1px solid #1f2937;
+    }
+    .pill-active {
+      background-color: #2563eb;
+      color: #ffffff;
+    }
+    .pill-idle {
+      background-color: #1e293b;
+      color: #94a3b8;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col items-center p-4">
+
+  <div class="w-full max-w-md space-y-4">
+    <!-- Header -->
+    <div class="card rounded-2xl p-4 flex items-center justify-between">
+      <div>
+        <h1 class="text-lg font-bold tracking-wide text-white">SIGNAL HUB</h1>
+        <p class="text-xs text-emerald-400">● Live Market Feed</p>
+      </div>
+      <div id="signal-badge" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-800 text-slate-300">
+        ANALYZING...
+      </div>
+    </div>
+
+    <!-- Asset Selector -->
+    <div class="card rounded-2xl p-3 flex items-center justify-between">
+      <label for="asset-select" class="text-xs text-slate-400 font-medium">Asset</label>
+      <select id="asset-select" class="bg-slate-900 text-white text-sm rounded-lg px-3 py-1.5 border border-slate-700 outline-none">
+        <option value="BTCUSDT">BTC / USDT</option>
+        <option value="ETHUSDT">ETH / USDT</option>
+        <option value="SOLUSDT">SOL / USDT</option>
+        <option value="BNBUSDT">BNB / USDT</option>
+      </select>
+    </div>
+
+    <!-- Timeframe Pills -->
+    <div class="flex justify-between gap-2" id="timeframe-bar">
+      <button data-tf="1m" class="tf-btn pill-idle flex-1 py-1.5 rounded-lg text-xs font-semibold">1m</button>
+      <button data-tf="5m" class="tf-btn pill-active flex-1 py-1.5 rounded-lg text-xs font-semibold">5m</button>
+      <button data-tf="15m" class="tf-btn pill-idle flex-1 py-1.5 rounded-lg text-xs font-semibold">15m</button>
+      <button data-tf="1h" class="tf-btn pill-idle flex-1 py-1.5 rounded-lg text-xs font-semibold">1h</button>
+    </div>
+
+    <!-- Candlestick Chart -->
+    <div class="card rounded-2xl p-2">
+      <div id="chart" class="w-full h-64"></div>
+    </div>
+
+    <!-- Indicators Grid -->
+    <div class="grid grid-cols-2 gap-3">
+      <div class="card rounded-2xl p-3">
+        <p class="text-[11px] text-slate-400">RSI (14)</p>
+        <p id="rsi-val" class="text-lg font-bold text-white">--</p>
+        <p id="rsi-note" class="text-[11px] text-slate-400">Waiting...</p>
+      </div>
+      <div class="card rounded-2xl p-3">
+        <p class="text-[11px] text-slate-400">MACD Signal</p>
+        <p id="macd-val" class="text-lg font-bold text-white">--</p>
+        <p id="macd-note" class="text-[11px] text-slate-400">Waiting...</p>
+      </div>
+      <div class="card rounded-2xl p-3">
+        <p class="text-[11px] text-slate-400">Sentiment Score</p>
+        <p id="sentiment-val" class="text-lg font-bold text-white">--%</p>
+        <p class="text-[11px] text-slate-400">RSI + MACD Blend</p>
+      </div>
+      <div class="card rounded-2xl p-3">
+        <p class="text-[11px] text-slate-400">Volatility</p>
+        <p id="vol-val" class="text-lg font-bold text-white">--</p>
+        <p class="text-[11px] text-slate-400">Avg Candle Range</p>
+      </div>
+    </div>
+
+    <!-- Refresh Button -->
+    <button id="refresh-btn" class="w-full bg-blue-600 hover:bg-blue-500 active:scale-[0.99] transition text-white font-semibold py-3 rounded-2xl text-sm">
+      Generate / Refresh Signal
+    </button>
+  </div>
+
+  <script>
+    const chartEl = document.getElementById('chart');
+    const chart = LightweightCharts.createChart(chartEl, {
+      layout: { background: { color: '#131823' }, textColor: '#94a3b8' },
+      grid: { vertLines: { color: '#1e293b' }, horzLines: { color: '#1e293b' } },
+      timeScale: { timeVisible: true, secondsVisible: false },
+      rightPriceScale: { borderColor: '#1f2937' },
+    });
+
+    const candleSeries = chart.addCandlestickSeries({
+      upColor: '#10b981',
+      downColor: '#ef4444',
+      borderVisible: false,
+      wickUpColor: '#10b981',
+      wickDownColor: '#ef4444',
+    });
+
+    let currentSymbol = 'BTCUSDT';
+    let currentTf = '5m';
+
+    function calcEMA(data, period) {
+      const k = 2 / (period + 1);
+      const ema = [data[0]];
+      for (let i = 1; i < data.length; i++) {
+        ema.push(data[i] * k + ema[i - 1] * (1 - k));
+      }
+      return ema;
+    }
+
+    function calcRSI(closes, period = 14) {
+      let gains = 0, losses = 0;
+      for (let i = 1; i <= period; i++) {
+        const diff = closes[i] - closes[i - 1];
+        if (diff >= 0) gains += diff;
+        else losses -= diff;
+      }
+      let avgGain = gains / period;
+      let avgLoss = losses / period;
+      for (let i = period + 1; i < closes.length; i++) {
+        const diff = closes[i] - closes[i - 1];
+        avgGain = (avgGain * (period - 1) + (diff > 0 ? diff : 0)) / period;
+        avgLoss = (avgLoss * (period - 1) + (diff < 0 ? -diff : 0)) / period;
+      }
+      if (avgLoss === 0) return 100;
+      const rs = avgGain / avgLoss;
+      return 100 - (100 / (1 + rs));
+    }
+
+    function calcMACD(closes) {
+      const ema12 = calcEMA(closes, 12);
+      const ema26 = calcEMA(closes, 26);
+      const macdLine = ema12.map((v, i) => v - ema26[i]);
+      const signalLine = calcEMA(macdLine, 9);
+      const lastMACD = macdLine[macdLine.length - 1];
+      const lastSignal = signalLine[signalLine.length - 1];
+      return { macd: lastMACD, signal: lastSignal, hist: lastMACD - lastSignal };
+    }
+
+    async function loadMarketData() {
+      const badge = document.getElementById('signal-badge');
+      badge.textContent = 'LOADING...';
+      try {
+        const url = `https://api.binance.com/api/v3/klines?symbol=${currentSymbol}&interval=${currentTf}&limit=100`;
+        const res = await fetch(url);
+        const raw = await res.json();
+
+        const candles = raw.map(d => ({
+          time: Math.floor(d[0] / 1000),
+          open: parseFloat(d[1]),
+          high: parseFloat(d[2]),
+          low: parseFloat(d[3]),
+          close: parseFloat(d[4]),
+        }));
+
+        candleSeries.setData(candles);
+        chart.timeScale().fitContent();
+
+        const closes = candles.map(c => c.close);
+        const rsi = calcRSI(closes, 14);
+        const macdObj = calcMACD(closes);
+
+        const recent = candles.slice(-14);
+        const avgRangePct = recent.reduce((acc, c) => acc + ((c.high - c.low) / c.open) * 100, 0) / recent.length;
+        let volLabel = 'Low';
+        if (avgRangePct > 0.25) volLabel = 'Medium';
+        if (avgRangePct > 0.6) volLabel = 'High';
+
+        document.getElementById('rsi-val').textContent = rsi.toFixed(1);
+        document.getElementById('rsi-note').textContent = rsi < 30 ? 'Oversold' : rsi > 70 ? 'Overbought' : 'Neutral';
+
+        document.getElementById('macd-val').textContent = macdObj.hist.toFixed(4);
+        document.getElementById('macd-note').textContent = macdObj.hist >= 0 ? 'Bullish Momentum' : 'Bearish Momentum';
+
+        document.getElementById('vol-val').textContent = `${volLabel} (${avgRangePct.toFixed(2)}%)`;
+
+        let score = 50;
+        if (rsi < 35) score += 25;
+        else if (rsi > 65) score -= 25;
+        if (macdObj.hist > 0) score += 20;
+        else score -= 20;
+        score = Math.max(5, Math.min(95, score));
+        document.getElementById('sentiment-val').textContent = `${score}%`;
+
+        if (score >= 70) {
+          badge.textContent = 'STRONG BUY';
+          badge.className = 'px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 text-white';
+        } else if (score >= 55) {
+          badge.textContent = 'BUY';
+          badge.className = 'px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/40';
+        } else if (score <= 30) {
+          badge.textContent = 'STRONG SELL';
+          badge.className = 'px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-600 text-white';
+        } else if (score <= 45) {
+          badge.textContent = 'SELL';
+          badge.className = 'px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-500/20 text-rose-400 border border-rose-500/40';
+        } else {
+          badge.textContent = 'NEUTRAL';
+          badge.className = 'px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-700 text-slate-200';
+        }
+      } catch (err) {
+        badge.textContent = 'API ERROR';
+        console.error(err);
+      }
+    }
+
+    document.getElementById('asset-select').addEventListener('change', (e) => {
+      currentSymbol = e.target.value;
+      loadMarketData();
+    });
+
+    document.querySelectorAll('.tf-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tf-btn').forEach(b => {
+          b.className = 'tf-btn pill-idle flex-1 py-1.5 rounded-lg text-xs font-semibold';
+        });
+        btn.className = 'tf-btn pill-active flex-1 py-1.5 rounded-lg text-xs font-semibold';
+        currentTf = btn.dataset.tf;
+        loadMarketData();
+      });
+    });
+
+    document.getElementById('refresh-btn').addEventListener('click', loadMarketData);
+
+    window.addEventListener('resize', () => {
+      chart.applyOptions({ width: chartEl.clientWidth });
+    });
+
+    loadMarketData();
+    setInterval(loadMarketData, 15000);
+  </script>
+</body>
+</html>
